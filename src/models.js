@@ -101,6 +101,16 @@ const orderSchema = new mongoose.Schema(
     subtotal: Number,
     deliveryCharge: Number,
 
+    // ✅ নতুন: অ্যাডমিন ম্যানুয়াল ডিসকাউন্ট
+    discountType: {
+      type: String,
+      enum: ["none", "fixed", "percent"],
+      default: "none",
+    },
+    discountValue: { type: Number, default: 0, min: 0 },
+    discountAmount: { type: Number, default: 0, min: 0 },
+    discountNote: { type: String, default: "" },
+
     // ✅ ২টা zone
     deliveryZone: {
       type: String,
@@ -162,9 +172,39 @@ const settingsSchema = new mongoose.Schema(
   { timestamps: true },
 );
 
+// ============================================================
+// ✅ Homepage Sections — অ্যাডমিন প্যানেল থেকে হোমপেজ কন্ট্রোল
+// ============================================================
+const homepageSectionSchema = new mongoose.Schema(
+  {
+    key: { type: String, unique: true, required: true },
+    title: { type: String, default: "" },
+    subtitle: { type: String, default: "" },
+    eyebrow: { type: String, default: "" },
+    // "manual" = admin-selected products, "auto" = filter-based
+    mode: {
+      type: String,
+      enum: ["manual", "auto", "newest", "bestseller", "discounted"],
+      default: "auto",
+    },
+    // Auto mode-এর জন্য
+    category: { type: String, default: "" },
+    limit: { type: Number, default: 8, min: 1, max: 40 },
+    // Manual mode-এর জন্য ordered product IDs
+    productIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Product" }],
+    active: { type: Boolean, default: true },
+    sortOrder: { type: Number, default: 0 },
+  },
+  { timestamps: true },
+);
+
 export const User = mongoose.model("User", userSchema);
 export const Product = mongoose.model("Product", productSchema);
 export const Review = mongoose.model("Review", reviewSchema);
 export const Order = mongoose.model("Order", orderSchema);
 export const Banner = mongoose.model("Banner", bannerSchema);
 export const Settings = mongoose.model("Settings", settingsSchema);
+export const HomepageSection = mongoose.model(
+  "HomepageSection",
+  homepageSectionSchema,
+);

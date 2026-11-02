@@ -2,7 +2,7 @@ import jwt from "jsonwebtoken";
 import { v2 as cloudinary } from "cloudinary";
 
 // ============================================================
-// Cloudinary configuration
+// Cloudinary Configuration
 // ============================================================
 
 cloudinary.config({
@@ -13,7 +13,7 @@ cloudinary.config({
 });
 
 // ============================================================
-// JWT configuration
+// JWT Configuration
 // ============================================================
 
 const getJwtSecret = () => {
@@ -23,9 +23,9 @@ const getJwtSecret = () => {
     throw new Error("JWT_SECRET is missing from server environment.");
   }
 
-  if (String(secret).length < 32) {
+  if (secret.length < 32) {
     throw new Error(
-      `JWT_SECRET is too short (${String(secret).length} chars). Must be at least 32 characters.`,
+      `JWT_SECRET is too short (${secret.length} chars). Must be at least 32 characters.`,
     );
   }
 
@@ -33,25 +33,32 @@ const getJwtSecret = () => {
 };
 
 // ============================================================
-// Customer token
+// Customer Token
 // ============================================================
 
-export const tokenFor = (user) =>
-  jwt.sign(
+export const tokenFor = (user) => {
+  if (!user?._id) {
+    throw new Error("Valid customer ID is required.");
+  }
+
+  return jwt.sign(
     {
       sub: String(user._id),
       role: "customer",
     },
     getJwtSecret(),
-    { expiresIn: "7d" },
+    {
+      expiresIn: "7d",
+    },
   );
+};
 
 // ============================================================
-// Admin token generator
+// Admin Token
 // ============================================================
 
-export const tokenForAdmin = (email = "store-admin") =>
-  jwt.sign(
+export const tokenForAdmin = (email = "store-admin") => {
+  return jwt.sign(
     {
       sub: "store-admin",
       role: "admin",
@@ -60,21 +67,26 @@ export const tokenForAdmin = (email = "store-admin") =>
         .toLowerCase(),
     },
     getJwtSecret(),
-    { expiresIn: "12h" },
+    {
+      expiresIn: "12h",
+    },
   );
+};
 
 // ============================================================
-// Extract Bearer token
+// Extract Bearer Token
 // ============================================================
 
 const getBearerToken = (req) => {
-  const authorization = req.headers.authorization || "";
+  const authorization = req.headers?.authorization || "";
+
   const match = authorization.match(/^Bearer\s+(.+)$/i);
+
   return match ? match[1].trim() : null;
 };
 
 // ============================================================
-// Customer authentication
+// Customer Authentication
 // ============================================================
 
 export function auth(req, res, next) {
@@ -83,6 +95,7 @@ export function auth(req, res, next) {
 
     if (!token) {
       return res.status(401).json({
+        success: false,
         message: "Please log in first.",
       });
     }
@@ -90,20 +103,25 @@ export function auth(req, res, next) {
     const decoded = jwt.verify(token, getJwtSecret());
 
     if (decoded.role !== "customer" || !decoded.sub) {
-      throw new Error("Invalid customer token.");
+      return res.status(401).json({
+        success: false,
+        message: "Invalid customer token.",
+      });
     }
 
     req.userId = decoded.sub;
-    next();
+
+    return next();
   } catch (error) {
     return res.status(401).json({
-      message: "Please log in first.",
+      success: false,
+      message: "Please log in again. Your session may have expired.",
     });
   }
 }
 
 // ============================================================
-// Admin authentication
+// Admin Authentication
 // ============================================================
 
 export function admin(req, res, next) {
@@ -112,43 +130,57 @@ export function admin(req, res, next) {
 
     if (!token) {
       return res.status(401).json({
+        success: false,
         message: "Admin login required.",
       });
     }
 
     const decoded = jwt.verify(token, getJwtSecret());
 
-    if (decoded.role !== "admin") {
-      throw new Error("Invalid admin token.");
+    if (decoded.role !== "admin" || !decoded.sub) {
+      return res.status(401).json({
+        success: false,
+        message: "Invalid admin token.",
+      });
     }
 
-    req.adminId = decoded.sub || "store-admin";
+    req.adminId = decoded.sub;
     req.adminEmail = decoded.email || "";
-    next();
+
+    return next();
   } catch (error) {
     return res.status(401).json({
-      message: "Admin login required.",
+      success: false,
+      message: "Admin login required. Please login again.",
     });
   }
 }
 
 // ============================================================
-// Slug helper
+// Slug Helper
 // ============================================================
 
-export const slugify = (s) =>
-  String(s || "product")
+export const slugify = (value) => {
+  const slug = String(value || "product")
     .toLowerCase()
     .trim()
     .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-|-$/g, "") || `product-${Date.now()}`;
+    .replace(/^-+|-+$/g, "");
+
+  return slug || `product-${Date.now()}`;
+};
 
 // ============================================================
 // Cloudinary Upload
+// Supports:
+// 1. Base64 image
+// 2. Data URL
+// 3. HTTP / HTTPS image URL
+// 4. Buffer
 // ============================================================
 
-export async function uploadToCloudinary(dataUrl, folder = "take-it-easy") {
-  if (!dataUrl) {
+export async function uploadToCloudinary(data, folder = "take-it-easy") {
+  if (!data) {
     throw new Error("Image is required.");
   }
 
@@ -161,58 +193,102 @@ export async function uploadToCloudinary(dataUrl, folder = "take-it-easy") {
   }
 
   try {
-    let buffer;
-
-    if (typeof dataUrl === "string" && dataUrl.startsWith("data:")) {
-      const base64Data = dataUrl.replace(/^data:[^;]+;base64,/, "");
-      buffer = Buffer.from(base64Data, "base64");
-    } else if (typeof dataUrl === "string") {
-      buffer = Buffer.from(dataUrl, "base64");
-    } else if (Buffer.isBuffer(dataUrl)) {
-      buffer = dataUrl;
-    } else {
-      throw new Error("Invalid image data format.");
-    }
-
-    if (!buffer.length) {
-      throw new Error("Empty image data.");
-    }
-
-    const result = await new Promise((resolve, reject) => {
-      const stream = cloudinary.uploader.upload_stream(
+    const options = {
+      folder,
+      resource_type: "image",
+      transformation: [
         {
-          folder,
-          resource_type: "image",
-          transformation: [
-            {
-              quality: "auto:good",
-              fetch_format: "auto",
-            },
-          ],
+          quality: "auto:good",
+          fetch_format: "auto",
         },
-        (error, uploadResult) => {
-          if (error) {
-            return reject(error);
-          }
-          resolve(uploadResult);
-        },
-      );
+      ],
+    };
 
-      stream.end(buffer);
-    });
+    let result;
+
+    // Remote image URL
+    if (typeof data === "string" && /^https?:\/\//i.test(data)) {
+      result = await cloudinary.uploader.upload(data, options);
+    }
+
+    // Base64 or Data URL
+    else {
+      let buffer;
+
+      if (Buffer.isBuffer(data)) {
+        buffer = data;
+      } else if (typeof data === "string" && data.startsWith("data:")) {
+        const match = data.match(
+          /^data:image\/[a-zA-Z0-9.+-]+;base64,([\s\S]+)$/,
+        );
+
+        if (!match) {
+          throw new Error("Invalid image data URL.");
+        }
+
+        buffer = Buffer.from(match[1], "base64");
+      } else if (typeof data === "string") {
+        const base64 = data.replace(/\s/g, "");
+
+        if (!base64 || !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) {
+          throw new Error("Invalid Base64 image data.");
+        }
+
+        buffer = Buffer.from(base64, "base64");
+
+        if (
+          buffer.toString("base64").replace(/=+$/, "") !==
+          base64.replace(/=+$/, "")
+        ) {
+          throw new Error("Invalid Base64 image data.");
+        }
+      } else {
+        throw new Error("Invalid image data format.");
+      }
+
+      if (!buffer.length) {
+        throw new Error("Empty image data.");
+      }
+
+      result = await new Promise((resolve, reject) => {
+        const stream = cloudinary.uploader.upload_stream(
+          options,
+          (error, uploadResult) => {
+            if (error) {
+              return reject(error);
+            }
+
+            if (!uploadResult?.secure_url) {
+              return reject(
+                new Error("Cloudinary did not return an image URL."),
+              );
+            }
+
+            resolve(uploadResult);
+          },
+        );
+
+        stream.end(buffer);
+      });
+    }
+
+    if (!result?.secure_url) {
+      throw new Error("Cloudinary image upload failed.");
+    }
 
     return result.secure_url;
   } catch (error) {
     console.error("Cloudinary upload error:", error.message);
+
     throw new Error(error.message || "Cloudinary upload failed.");
   }
 }
 
-// Backward compatibility
+// Backward Compatibility
 export const imgBB = uploadToCloudinary;
 
 // ============================================================
-// Telegram notification
+// Telegram Notification
 // ============================================================
 
 export async function telegram(message) {
@@ -223,28 +299,35 @@ export async function telegram(message) {
     throw new Error("Telegram bot token or chat ID is missing.");
   }
 
-  const response = await fetch(
-    `https://api.telegram.org/bot${token}/sendMessage`,
-    {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
+  try {
+    const response = await fetch(
+      `https://api.telegram.org/bot${token}/sendMessage`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          chat_id: chatId,
+          text: String(message),
+        }),
       },
-      body: JSON.stringify({
-        chat_id: chatId,
-        text: String(message),
-      }),
-    },
-  );
-
-  const result = await response.json();
-
-  if (!response.ok || !result.ok) {
-    throw new Error(
-      result.description || `Telegram API failed: ${response.status}`,
     );
-  }
 
-  console.log("Telegram notification sent successfully.");
-  return result;
+    const result = await response.json();
+
+    if (!response.ok || !result.ok) {
+      throw new Error(
+        result.description || `Telegram API failed: ${response.status}`,
+      );
+    }
+
+    console.log("Telegram notification sent successfully.");
+
+    return result;
+  } catch (error) {
+    console.error("Telegram notification error:", error.message);
+
+    throw new Error(error.message || "Telegram notification failed.");
+  }
 }

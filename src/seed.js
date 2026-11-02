@@ -1,4 +1,4 @@
-import { Product, Banner } from "./models.js";
+import { Product, Banner, HomepageSection } from "./models.js";
 
 const demoProducts = [
   {
@@ -212,5 +212,22 @@ export async function seedDemoData() {
   if ((await Banner.countDocuments()) === 0) {
     await Banner.insertMany(demoBanners);
     console.log(`Seeded ${demoBanners.length} demo banners.`);
+  }
+
+  // ✅ নতুন: ডিফল্ট হোমপেজ সেকশন সিড করা
+  if ((await HomepageSection.countDocuments()) === 0) {
+    await HomepageSection.insertMany([
+      {
+        key: "the-good-stuff",
+        eyebrow: "THE GOOD STUFF",
+        title: "Your everyday favourites",
+        subtitle: "",
+        mode: "auto",
+        limit: 8,
+        active: true,
+        sortOrder: 1,
+      },
+    ]);
+    console.log("Seeded default homepage sections.");
   }
 }

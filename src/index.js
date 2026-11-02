@@ -6,7 +6,15 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { EventEmitter } from "events";
 
-import { User, Product, Review, Order, Banner, Settings } from "./models.js";
+import {
+  User,
+  Product,
+  Review,
+  Order,
+  Banner,
+  Settings,
+  HomepageSection,
+} from "./models.js";
 import {
   tokenFor,
   tokenForAdmin, // ✅ নতুন যোগ করুন
@@ -17,6 +25,7 @@ import {
   telegram,
 } from "./helpers.js";
 import { seedDemoData } from "./seed.js";
+import StorePage from "./pageModel.js";
 
 const app = express();
 
@@ -800,6 +809,325 @@ app.get(
       .sort({ sortOrder: 1, createdAt: -1 })
       .lean();
     res.json(banners);
+  }),
+);
+
+// ============================================================
+// ✅ Homepage sections — public
+// ============================================================
+app.get(
+  "/api/homepage/sections",
+  wrap(async (_req, res) => {
+    const sections = await HomepageSection.find({ active: true })
+      .sort({ sortOrder: 1 })
+      .lean();
+
+    const out = [];
+
+    for (const s of sections) {
+      let products = [];
+
+      if (
+        s.mode === "manual" &&
+        Array.isArray(s.productIds) &&
+        s.productIds.length
+      ) {
+        const found = await Product.find({
+          _id: { $in: s.productIds },
+          active: true,
+        }).lean();
+
+        const map = new Map(found.map((p) => [String(p._id), p]));
+        products = s.productIds
+          .map((id) => map.get(String(id)))
+          .filter(Boolean)
+          .map(serializeProduct);
+      } else if (s.mode === "newest") {
+        products = (
+          await Product.find({ active: true })
+            .sort({ createdAt: -1 })
+            .limit(Number(s.limit || 8))
+            .lean()
+        ).map(serializeProduct);
+      } else if (s.mode === "bestseller") {
+        const top = await Order.aggregate([
+          { $match: { status: { $ne: "cancelled" } } },
+          { $unwind: "$items" },
+          {
+            $group: { _id: "$items.product", qty: { $sum: "$items.quantity" } },
+          },
+          { $sort: { qty: -1 } },
+          { $limit: Number(s.limit || 8) },
+        ]);
+
+        const ids = top.map((t) => t._id).filter(Boolean);
+        const found = await Product.find({
+          _id: { $in: ids },
+          active: true,
+        }).lean();
+        const map = new Map(found.map((p) => [String(p._id), p]));
+        products = ids
+          .map((id) => map.get(String(id)))
+          .filter(Boolean)
+          .map(serializeProduct);
+      } else if (s.mode === "discounted") {
+        products = (
+          await Product.find({
+            active: true,
+            $or: [
+              { discountPercent: { $gt: 0 } },
+              { $expr: { $gt: ["$compareAtPrice", "$price"] } },
+            ],
+          })
+            .sort({ createdAt: -1 })
+            .limit(Number(s.limit || 8))
+            .lean()
+        ).map(serializeProduct);
+      } else {
+        // auto
+        const filter = { active: true };
+        if (s.category) filter.category = s.category;
+        products = (
+          await Product.find(filter)
+            .sort({ createdAt: -1 })
+            .limit(Number(s.limit || 8))
+            .lean()
+        ).map(serializeProduct);
+      }
+
+      out.push({
+        _id: s._id,
+        key: s.key,
+        title: s.title,
+        subtitle: s.subtitle,
+        eyebrow: s.eyebrow,
+        mode: s.mode,
+        limit: s.limit,
+        products,
+      });
+    }
+
+    res.json(out);
+  }),
+);
+
+// ============================================================
+// ✅ Admin — homepage sections CRUD
+// ============================================================
+app.get(
+  "/api/admin/homepage/sections",
+  admin,
+  wrap(async (_req, res) => {
+    const sections = await HomepageSection.find().sort({ sortOrder: 1 }).lean();
+    res.json(sections);
+  }),
+);
+
+app.post(
+  "/api/admin/homepage/sections",
+  admin,
+  wrap(async (req, res) => {
+    const body = req.body || {};
+    const key = String(body.key || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-");
+
+    if (!key) {
+      return res.status(400).json({ message: "Section key required." });
+    }
+
+    const exists = await HomepageSection.findOne({ key });
+    if (exists) {
+      return res.status(409).json({ message: "Section key already exists." });
+    }
+
+    const section = await HomepageSection.create({
+      key,
+      title: body.title || "",
+      subtitle: body.subtitle || "",
+      eyebrow: body.eyebrow || "",
+      mode: ["manual", "auto", "newest", "bestseller", "discounted"].includes(
+        body.mode,
+      )
+        ? body.mode
+        : "auto",
+      category: body.category || "",
+      limit: Math.max(1, Math.min(40, Number(body.limit || 8))),
+      productIds: Array.isArray(body.productIds) ? body.productIds : [],
+      active: body.active !== false,
+      sortOrder: Number(body.sortOrder || 0),
+    });
+
+    res.status(201).json(section);
+  }),
+);
+
+app.patch(
+  "/api/admin/homepage/sections/:id",
+  admin,
+  wrap(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: "Invalid section ID." });
+    }
+
+    const body = req.body || {};
+    const update = {};
+
+    if (body.title !== undefined) update.title = String(body.title);
+    if (body.subtitle !== undefined) update.subtitle = String(body.subtitle);
+    if (body.eyebrow !== undefined) update.eyebrow = String(body.eyebrow);
+    if (body.mode !== undefined) {
+      update.mode = [
+        "manual",
+        "auto",
+        "newest",
+        "bestseller",
+        "discounted",
+      ].includes(body.mode)
+        ? body.mode
+        : "auto";
+    }
+    if (body.category !== undefined) update.category = String(body.category);
+    if (body.limit !== undefined)
+      update.limit = Math.max(1, Math.min(40, Number(body.limit || 8)));
+    if (body.productIds !== undefined)
+      update.productIds = Array.isArray(body.productIds) ? body.productIds : [];
+    if (body.active !== undefined) update.active = Boolean(body.active);
+    if (body.sortOrder !== undefined)
+      update.sortOrder = Number(body.sortOrder || 0);
+
+    const section = await HomepageSection.findByIdAndUpdate(
+      req.params.id,
+      update,
+      { new: true, runValidators: true },
+    );
+
+    if (!section) {
+      return res.status(404).json({ message: "Section not found." });
+    }
+
+    res.json(section);
+  }),
+);
+
+app.delete(
+  "/api/admin/homepage/sections/:id",
+  admin,
+  wrap(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: "Invalid section ID." });
+    }
+
+    const section = await HomepageSection.findByIdAndDelete(req.params.id);
+    if (!section) {
+      return res.status(404).json({ message: "Section not found." });
+    }
+
+    res.json({ message: "Section deleted." });
+  }),
+);
+
+// ============================================================
+// Dynamic store pages — public read + admin CRUD
+// ============================================================
+app.get(
+  "/api/pages/:slug",
+  wrap(async (req, res) => {
+    const page = await StorePage.findOne({
+      slug: String(req.params.slug).toLowerCase(),
+      published: true,
+    }).lean();
+    if (!page) return res.status(404).json({ message: "Page not found." });
+    res.json(page);
+  }),
+);
+
+app.get(
+  "/api/admin/pages",
+  admin,
+  wrap(async (_req, res) => {
+    const pages = await StorePage.find().sort({ updatedAt: -1 }).lean();
+    res.json(pages);
+  }),
+);
+
+app.post(
+  "/api/admin/pages",
+  admin,
+  wrap(async (req, res) => {
+    const title = String(req.body.title || "").trim();
+    const slug = String(req.body.slug || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9-]+/g, "-")
+      .replace(/^-|-$/g, "");
+    const content = String(req.body.content || "");
+    if (!title || !slug || !content.trim())
+      return res
+        .status(400)
+        .json({ message: "Title, slug and content are required." });
+    if (await StorePage.findOne({ slug }))
+      return res.status(409).json({ message: "This page URL already exists." });
+    const page = await StorePage.create({
+      title,
+      slug,
+      content,
+      published: req.body.published !== false,
+    });
+    res.status(201).json(page);
+  }),
+);
+
+app.patch(
+  "/api/admin/pages/:id",
+  admin,
+  wrap(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id))
+      return res.status(400).json({ message: "Invalid page ID." });
+    const update = {};
+    if (req.body.title !== undefined)
+      update.title = String(req.body.title).trim();
+    if (req.body.content !== undefined)
+      update.content = String(req.body.content);
+    if (req.body.published !== undefined)
+      update.published = Boolean(req.body.published);
+    if (req.body.slug !== undefined) {
+      const slug = String(req.body.slug)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-]+/g, "-")
+        .replace(/^-|-$/g, "");
+      if (!slug)
+        return res.status(400).json({ message: "Valid slug required." });
+      const duplicate = await StorePage.findOne({
+        slug,
+        _id: { $ne: req.params.id },
+      });
+      if (duplicate)
+        return res
+          .status(409)
+          .json({ message: "This page URL already exists." });
+      update.slug = slug;
+    }
+    const page = await StorePage.findByIdAndUpdate(req.params.id, update, {
+      new: true,
+      runValidators: true,
+    });
+    if (!page) return res.status(404).json({ message: "Page not found." });
+    res.json(page);
+  }),
+);
+
+app.delete(
+  "/api/admin/pages/:id",
+  admin,
+  wrap(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id))
+      return res.status(400).json({ message: "Invalid page ID." });
+    const page = await StorePage.findByIdAndDelete(req.params.id);
+    if (!page) return res.status(404).json({ message: "Page not found." });
+    res.json({ message: "Page deleted." });
   }),
 );
 
@@ -1743,7 +2071,12 @@ app.patch(
     }
 
     order.deliveryCharge = newCharge;
-    order.total = Number(order.subtotal || 0) + newCharge;
+    order.total = Math.max(
+      0,
+      Number(order.subtotal || 0) +
+        newCharge -
+        Number(order.discountAmount || 0),
+    );
     await order.save();
 
     try {
@@ -1765,6 +2098,88 @@ app.patch(
         _id: order._id,
         orderNumber: order.orderNumber,
         deliveryCharge: order.deliveryCharge,
+        total: order.total,
+      },
+    });
+  }),
+);
+
+// ============================================================
+// Admin — Discount apply / update
+// ============================================================
+app.patch(
+  "/api/admin/orders/:id/discount",
+  admin,
+  wrap(async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      return res.status(400).json({ message: "Invalid order ID." });
+    }
+
+    const type = String(req.body.discountType || "none");
+    const value = Number(req.body.discountValue || 0);
+    const note = String(req.body.discountNote || "").slice(0, 200);
+
+    if (!["none", "fixed", "percent"].includes(type)) {
+      return res.status(400).json({ message: "Invalid discount type." });
+    }
+
+    if (!Number.isFinite(value) || value < 0) {
+      return res.status(400).json({ message: "Invalid discount value." });
+    }
+
+    if (type === "percent" && value > 100) {
+      return res
+        .status(400)
+        .json({ message: "Percent discount can't exceed 100." });
+    }
+
+    const order = await Order.findById(req.params.id);
+
+    if (!order) {
+      return res.status(404).json({ message: "Order not found." });
+    }
+
+    const subtotal = Number(order.subtotal || 0);
+    const delivery = Number(order.deliveryCharge || 0);
+
+    // Admin discount applies to product subtotal only. Delivery remains payable.
+    let discountAmount = 0;
+    if (type === "fixed") {
+      discountAmount = Math.min(value, subtotal);
+    } else if (type === "percent") {
+      discountAmount = Math.round((subtotal * value) / 100);
+    }
+
+    order.discountType = type;
+    order.discountValue = type === "none" ? 0 : value;
+    order.discountAmount = discountAmount;
+    order.discountNote = type === "none" ? "" : note;
+    order.total = Math.max(0, subtotal + delivery - discountAmount);
+
+    await order.save();
+
+    try {
+      orderEvents.emit("order-updated", {
+        _id: order._id,
+        orderNumber: order.orderNumber,
+        status: order.status,
+        paymentStatus: order.paymentStatus,
+        discountAmount: order.discountAmount,
+        total: order.total,
+      });
+    } catch (error) {
+      console.error("SSE emit failed:", error.message);
+    }
+
+    res.json({
+      message: "Discount updated",
+      order: {
+        _id: order._id,
+        orderNumber: order.orderNumber,
+        discountType: order.discountType,
+        discountValue: order.discountValue,
+        discountAmount: order.discountAmount,
+        discountNote: order.discountNote,
         total: order.total,
       },
     });
