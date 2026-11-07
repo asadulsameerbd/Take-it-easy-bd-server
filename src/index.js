@@ -1904,6 +1904,13 @@ app.post(
       status: order.status,
       total: order.total,
       deliveryZone: order.deliveryZone,
+      // Return only server-validated product data needed by browser Purchase tracking.
+      items: order.items.map((item) => ({
+        productId: String(item.product),
+        title: item.title,
+        price: Number(item.price),
+        quantity: Number(item.quantity),
+      })),
     });
   }),
 );
