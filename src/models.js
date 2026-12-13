@@ -181,6 +181,11 @@ const homepageSectionSchema = new mongoose.Schema(
     title: { type: String, default: "" },
     subtitle: { type: String, default: "" },
     eyebrow: { type: String, default: "" },
+    layout: {
+      type: String,
+      enum: ["standard", "top-selling"],
+      default: "standard",
+    },
     // "manual" = admin-selected products, "auto" = filter-based
     mode: {
       type: String,

@@ -901,6 +901,7 @@ app.get(
         title: s.title,
         subtitle: s.subtitle,
         eyebrow: s.eyebrow,
+        layout: s.layout || "standard",
         mode: s.mode,
         limit: s.limit,
         products,
@@ -947,6 +948,7 @@ app.post(
       title: body.title || "",
       subtitle: body.subtitle || "",
       eyebrow: body.eyebrow || "",
+      layout: body.layout === "top-selling" ? "top-selling" : "standard",
       mode: ["manual", "auto", "newest", "bestseller", "discounted"].includes(
         body.mode,
       )
@@ -977,6 +979,9 @@ app.patch(
     if (body.title !== undefined) update.title = String(body.title);
     if (body.subtitle !== undefined) update.subtitle = String(body.subtitle);
     if (body.eyebrow !== undefined) update.eyebrow = String(body.eyebrow);
+    if (body.layout !== undefined)
+      update.layout =
+        body.layout === "top-selling" ? "top-selling" : "standard";
     if (body.mode !== undefined) {
       update.mode = [
         "manual",
