@@ -11,13 +11,8 @@ const storePageSchema = new mongoose.Schema(
       unique: true,
       match: /^[a-z0-9-]+$/,
     },
-    content: { type: String, default: "" }, // HTML Content (required সরানো হয়েছে যাতে খালি সেভ করা যায়)
-    customCss: { type: String, default: "" }, // ✅ নতুন: কাস্টম CSS
+    content: { type: String, required: true, maxlength: 100000 },
     published: { type: Boolean, default: true },
-    showInNav: { type: Boolean, default: true }, // ✅ নতুন: নেভবারে দেখাবে কিনা
-    navOrder: { type: Number, default: 0 }, // ✅ নতুন: নেভবারে সিরিয়াল
-    metaTitle: { type: String, default: "" },
-    metaDescription: { type: String, default: "" },
   },
   { timestamps: true },
 );
