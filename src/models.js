@@ -193,11 +193,60 @@ const homepageSectionSchema = new mongoose.Schema(
     // Manual mode-এর জন্য ordered product IDs
     productIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Product" }],
     active: { type: Boolean, default: true },
-    sortOrder: { type: Number, default: 0 },
+    sortOrder: { type: Number, default: 0 }, // ✅ রি-অর্ডারের জন্য এটি ব্যবহার হবে
   },
   { timestamps: true },
 );
 
+// ============================================================
+// ✅ NEW: Special Products (হোমপেজে ২টি স্পেশাল কার্ড)
+// ============================================================
+const specialProductSchema = new mongoose.Schema(
+  {
+    product: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Product",
+      required: true,
+    },
+    title: { type: String, trim: true, maxlength: 120, default: "" },
+    subtitle: { type: String, trim: true, maxlength: 200, default: "" },
+    badge: { type: String, trim: true, maxlength: 40, default: "SPECIAL" },
+    accentColor: { type: String, default: "#F54900" },
+    sortOrder: { type: Number, default: 0 },
+    active: { type: Boolean, default: true },
+  },
+  { timestamps: true },
+);
+specialProductSchema.index({ sortOrder: 1, createdAt: -1 });
+
+// ============================================================
+// ✅ NEW: Store Pages (Dynamic HTML/CSS পেজ)
+// ============================================================
+const storePageSchema = new mongoose.Schema(
+  {
+    title: { type: String, required: true, trim: true, maxlength: 160 },
+    slug: {
+      type: String,
+      required: true,
+      trim: true,
+      lowercase: true,
+      unique: true,
+      match: /^[a-z0-9-]+$/,
+    },
+    content: { type: String, default: "" }, // HTML Content
+    customCss: { type: String, default: "" }, // Custom CSS
+    published: { type: Boolean, default: true },
+    showInNav: { type: Boolean, default: true }, // Navbar-এ দেখাবে কিনা
+    navOrder: { type: Number, default: 0 }, // Navbar-এ সিরিয়াল
+    metaTitle: { type: String, default: "" },
+    metaDescription: { type: String, default: "" },
+  },
+  { timestamps: true },
+);
+
+// ============================================================
+// ✅ Exports
+// ============================================================
 export const User = mongoose.model("User", userSchema);
 export const Product = mongoose.model("Product", productSchema);
 export const Review = mongoose.model("Review", reviewSchema);
@@ -208,3 +257,10 @@ export const HomepageSection = mongoose.model(
   "HomepageSection",
   homepageSectionSchema,
 );
+
+// নতুন মডেল দুটি এক্সপোর্ট করা হলো
+export const SpecialProduct = mongoose.model(
+  "SpecialProduct",
+  specialProductSchema,
+);
+export const StorePage = mongoose.model("StorePage", storePageSchema);

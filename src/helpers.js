@@ -172,11 +172,6 @@ export const slugify = (value) => {
 
 // ============================================================
 // Cloudinary Upload
-// Supports:
-// 1. Base64 image
-// 2. Data URL
-// 3. HTTP / HTTPS image URL
-// 4. Buffer
 // ============================================================
 
 export async function uploadToCloudinary(data, folder = "take-it-easy") {
@@ -279,7 +274,6 @@ export async function uploadToCloudinary(data, folder = "take-it-easy") {
     return result.secure_url;
   } catch (error) {
     console.error("Cloudinary upload error:", error.message);
-
     throw new Error(error.message || "Cloudinary upload failed.");
   }
 }
@@ -323,11 +317,9 @@ export async function telegram(message) {
     }
 
     console.log("Telegram notification sent successfully.");
-
     return result;
   } catch (error) {
     console.error("Telegram notification error:", error.message);
-
     throw new Error(error.message || "Telegram notification failed.");
   }
 }

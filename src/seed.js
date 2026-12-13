@@ -103,7 +103,6 @@ const demoProducts = [
     material: "Cotton",
     gsm: "230 GSM",
     tags: ["streetwear", "drop shoulder"],
-    // Premium product — test example
     deliveryCharges: { dhaka: 100, outside: 160 },
     active: true,
   },

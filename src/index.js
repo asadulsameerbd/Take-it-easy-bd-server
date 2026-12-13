@@ -14,10 +14,15 @@ import {
   Banner,
   Settings,
   HomepageSection,
+  SpecialProduct,
 } from "./models.js";
+
+// ✅ আলাদা ফাইল থেকে StorePage ইমপোর্ট করুন
+import StorePage from "./pageModel.js";
+
 import {
   tokenFor,
-  tokenForAdmin, // ✅ নতুন যোগ করুন
+  tokenForAdmin,
   auth,
   admin,
   slugify,
@@ -25,14 +30,12 @@ import {
   telegram,
 } from "./helpers.js";
 import { seedDemoData } from "./seed.js";
-import StorePage from "./pageModel.js";
 
 const app = express();
 
 // --------------------
 // Basic configuration
 // --------------------
-
 const allowedOrigins = (
   process.env.CLIENT_ORIGIN || "https://takeiteasybd.vercel.app"
 )
@@ -64,23 +67,19 @@ app.use((req, res, next) => {
 // --------------------
 // MongoDB connection
 // --------------------
-
 let connectionPromise = null;
 let seedPromise = null;
 let indexFixPromise = null;
 
 async function connectDatabase() {
   if (mongoose.connection.readyState === 1) return;
-
   if (mongoose.connection.readyState === 2 && connectionPromise) {
     await connectionPromise;
     return;
   }
-
   if (!process.env.MONGODB_URI) {
     throw new Error("MONGODB_URI environment variable is missing.");
   }
-
   if (!connectionPromise) {
     connectionPromise = mongoose
       .connect(process.env.MONGODB_URI, {
@@ -97,29 +96,21 @@ async function connectDatabase() {
         throw error;
       });
   }
-
   await connectionPromise;
 }
 
-/**
- * ✅ FIXED: পুরনো unique slug index automatically drop করে
- * এতে database manually repair না করলেও duplicate slug insert কাজ করবে
- */
 async function fixProductIndexes() {
   if (indexFixPromise) {
     await indexFixPromise;
     return;
   }
-
   indexFixPromise = (async () => {
     try {
       const collection = mongoose.connection.collection("products");
       const indexes = await collection.indexes();
-
       for (const idx of indexes) {
         const isSlugIndex =
           idx.key && idx.key.slug === 1 && Object.keys(idx.key).length === 1;
-
         if (isSlugIndex && idx.unique) {
           console.log(
             `[index-fix] Dropping old unique slug index: ${idx.name}`,
@@ -128,13 +119,10 @@ async function fixProductIndexes() {
           console.log(`[index-fix] Dropped: ${idx.name}`);
         }
       }
-
-      // Non-unique index নিশ্চিত করুন
       try {
         await collection.createIndex({ slug: 1 }, { unique: false });
         console.log("[index-fix] Non-unique slug index ensured.");
       } catch (err) {
-        // Index already exists with different options — ignore
         if (!/already exists/i.test(err.message)) {
           console.warn("[index-fix] createIndex warning:", err.message);
         }
@@ -143,14 +131,12 @@ async function fixProductIndexes() {
       console.error("[index-fix] error:", err.message);
     }
   })();
-
   await indexFixPromise;
 }
 
 async function initializeDatabase() {
   await connectDatabase();
   await fixProductIndexes();
-
   if (!seedPromise) {
     seedPromise = Promise.resolve()
       .then(() => seedDemoData())
@@ -159,7 +145,6 @@ async function initializeDatabase() {
         throw error;
       });
   }
-
   await seedPromise;
 }
 
@@ -172,7 +157,6 @@ app.use((req, res, next) => {
 // --------------------
 // Root and health check
 // --------------------
-
 app.get("/", (_req, res) => {
   res.json({
     name: "Take It Easy API",
@@ -202,10 +186,8 @@ app.get("/api/health", (_req, res) => {
 // --------------------
 // Legacy URL compatibility
 // --------------------
-
 app.use((req, _res, next) => {
   const path = req.path;
-
   if (
     path === "/" ||
     path === "/api" ||
@@ -214,7 +196,6 @@ app.use((req, _res, next) => {
   ) {
     return next();
   }
-
   req.url = `/api${req.url}`;
   next();
 });
@@ -222,7 +203,6 @@ app.use((req, _res, next) => {
 // --------------------
 // Helpers
 // --------------------
-
 const wrap = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next);
 
@@ -233,10 +213,6 @@ const clean = (user) => ({
   phone: user.phone,
 });
 
-/**
- * ✅ Unique slug generator — একই নামে multiple product allow করে
- * Format: <slugified-title>-<timestamp>-<random>
- */
 function generateUniqueSlug(title) {
   const base = slugify(title) || "product";
   const timestamp = Date.now().toString(36);
@@ -244,9 +220,6 @@ function generateUniqueSlug(title) {
   return `${base}-${timestamp}-${random}`;
 }
 
-/**
- * ✅ Map → plain object (safe)
- */
 const normalizeSizeStock = (raw) => {
   if (!raw) return {};
   try {
@@ -275,12 +248,8 @@ const buildSizeStock = (sizes, rawSizeStock) => {
 const sumSizeStock = (sizeStock) =>
   Object.values(sizeStock).reduce((a, b) => a + Number(b || 0), 0);
 
-/**
- * ✅ Product → safe plain object for JSON response
- */
 const serializeProduct = (p) => {
   if (!p) return null;
-
   let sizeStockObj = {};
   try {
     if (p.sizeStock) {
@@ -294,20 +263,13 @@ const serializeProduct = (p) => {
       }
     }
   } catch (err) {
-    console.error(
-      `[serializeProduct] sizeStock failed for ${p._id}:`,
-      err.message,
-    );
     sizeStockObj = {};
   }
-
   const cleanSizeStock = {};
   for (const [k, v] of Object.entries(sizeStockObj)) {
     cleanSizeStock[String(k)] = Math.max(0, Number(v) || 0);
   }
-
   const dc = p.deliveryCharges || {};
-
   return {
     ...p,
     price: Number(p.price || 0),
@@ -331,7 +293,6 @@ const serializeProduct = (p) => {
 
 const buildReportFilter = (query) => {
   const filter = {};
-
   if (query.startDate || query.endDate) {
     filter.createdAt = {};
     if (query.startDate) {
@@ -349,19 +310,13 @@ const buildReportFilter = (query) => {
       delete filter.createdAt;
     }
   }
-
   if (query.status && query.status !== "all") {
     filter.status = String(query.status);
   }
-
   return filter;
 };
 
-// ============================================================
-// ✅ ২টা zone — customer choice বা city থেকে detect
-// ============================================================
 const VALID_ZONES = ["dhaka", "outside"];
-
 const normalizeZone = (zone) => {
   const z = String(zone || "")
     .toLowerCase()
@@ -372,7 +327,6 @@ const normalizeZone = (zone) => {
 
 const detectDeliveryZoneFromCity = (city, address = "") => {
   const text = `${city || ""} ${address || ""}`.toLowerCase();
-
   const dhakaKeywords = [
     "dhaka",
     "ঢাকা",
@@ -409,7 +363,6 @@ const detectDeliveryZoneFromCity = (city, address = "") => {
     "savar",
     "সাভার",
   ];
-
   if (dhakaKeywords.some((k) => text.includes(k))) return "dhaka";
   return "outside";
 };
@@ -430,50 +383,39 @@ const getGlobalDeliveryCharges = async () => {
 // --------------------
 // SSE: Live order updates
 // --------------------
-
 const orderEvents = new EventEmitter();
 orderEvents.setMaxListeners(100);
 
 app.get("/api/admin/orders/stream", (req, res) => {
   const origin = req.headers.origin;
-
   if (origin && allowedOrigins.includes(origin.replace(/\/+$/, ""))) {
     res.setHeader("Access-Control-Allow-Origin", origin);
   } else {
     res.setHeader("Access-Control-Allow-Origin", "*");
   }
-
   res.setHeader("Access-Control-Allow-Credentials", "true");
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
   res.setHeader("Connection", "keep-alive");
   res.setHeader("X-Accel-Buffering", "no");
   res.flushHeaders?.();
-
   res.write(`event: connected\ndata: {"ok":true}\n\n`);
 
   const heartbeat = setInterval(() => {
     try {
       res.write(`: heartbeat\n\n`);
-    } catch {
-      /* ignore */
-    }
+    } catch {}
   }, 25000);
 
   function onNewOrder(order) {
     try {
       res.write(`event: new-order\ndata: ${JSON.stringify(order)}\n\n`);
-    } catch {
-      /* ignore */
-    }
+    } catch {}
   }
-
   function onOrderUpdate(order) {
     try {
       res.write(`event: order-updated\ndata: ${JSON.stringify(order)}\n\n`);
-    } catch {
-      /* ignore */
-    }
+    } catch {}
   }
 
   orderEvents.on("new-order", onNewOrder);
@@ -485,45 +427,34 @@ app.get("/api/admin/orders/stream", (req, res) => {
     orderEvents.off("order-updated", onOrderUpdate);
     try {
       res.end();
-    } catch {
-      /* ignore */
-    }
+    } catch {}
   });
 });
 
 // --------------------
 // Customer authentication
 // --------------------
-
 app.post(
   "/api/auth/register",
   wrap(async (req, res) => {
     const { name, email, password, phone = "" } = req.body;
-
     if (!name?.trim() || !email?.trim() || !password || password.length < 8) {
       return res.status(400).json({
         message: "Name, email and password (8+ characters) required.",
       });
     }
-
     const normalizedEmail = email.trim().toLowerCase();
     const existingUser = await User.findOne({ email: normalizedEmail });
-
     if (existingUser) {
       return res.status(409).json({ message: "Email already registered." });
     }
-
     const user = await User.create({
       name: name.trim(),
       email: normalizedEmail,
       phone: String(phone).trim(),
       passwordHash: await bcrypt.hash(password, 12),
     });
-
-    res.status(201).json({
-      token: tokenFor(user),
-      user: clean(user),
-    });
+    res.status(201).json({ token: tokenFor(user), user: clean(user) });
   }),
 );
 
@@ -534,14 +465,12 @@ app.post(
       .trim()
       .toLowerCase();
     const user = await User.findOne({ email });
-
     if (
       !user ||
       !(await bcrypt.compare(req.body.password || "", user.passwordHash))
     ) {
       return res.status(401).json({ message: "Email or password incorrect." });
     }
-
     res.json({ token: tokenFor(user), user: clean(user) });
   }),
 );
@@ -561,21 +490,17 @@ app.patch(
   auth,
   wrap(async (req, res) => {
     const { name, email, phone = "" } = req.body;
-
     if (!name?.trim() || !email?.trim()) {
       return res.status(400).json({ message: "Name and email required." });
     }
-
     const normalizedEmail = email.trim().toLowerCase();
     const existingUser = await User.findOne({
       email: normalizedEmail,
       _id: { $ne: req.userId },
     });
-
     if (existingUser) {
       return res.status(409).json({ message: "Email already in use." });
     }
-
     const user = await User.findByIdAndUpdate(
       req.userId,
       {
@@ -585,9 +510,7 @@ app.patch(
       },
       { new: true, runValidators: true },
     );
-
     if (!user) return res.status(404).json({ message: "User not found." });
-
     res.json({ user: clean(user) });
   }),
 );
@@ -595,66 +518,44 @@ app.patch(
 // --------------------
 // Admin authentication
 // --------------------
-
 app.post(
   "/api/admin/login",
   wrap(async (req, res) => {
     const email = String(req.body?.email || "")
       .trim()
       .toLowerCase();
-
     const password = String(req.body?.password || "");
-
     const adminEmail = String(process.env.ADMIN_EMAIL || "")
       .trim()
       .toLowerCase();
-
     const adminPassword = String(process.env.ADMIN_PASSWORD || "");
     const jwtSecret = String(process.env.JWT_SECRET || "");
 
-    // Check environment configuration
     if (!adminEmail || !adminPassword || !jwtSecret) {
-      console.error("[ADMIN LOGIN] Missing environment variables.");
-
-      return res.status(500).json({
-        success: false,
-        message: "Admin login is not configured.",
-      });
+      return res
+        .status(500)
+        .json({ success: false, message: "Admin login is not configured." });
     }
-
-    // Validate request
     if (!email || !password) {
-      return res.status(400).json({
-        success: false,
-        message: "Email and password are required.",
-      });
+      return res
+        .status(400)
+        .json({ success: false, message: "Email and password are required." });
     }
-
-    // Validate credentials
     if (email !== adminEmail || password !== adminPassword) {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid admin email or password.",
-      });
+      return res
+        .status(401)
+        .json({ success: false, message: "Invalid admin email or password." });
     }
-
-    // Generate admin token
-    // ✅ helpers.js এর tokenForAdmin ব্যবহার করুন
     const token = tokenForAdmin(email);
-
-    console.log("[ADMIN LOGIN] Successful login.");
-
     return res.json({
       success: true,
       message: "Admin login successful.",
       token,
-      user: {
-        role: "admin",
-        email: adminEmail,
-      },
+      user: { role: "admin", email: adminEmail },
     });
   }),
 );
+
 // ============================================================
 // ✅ Public — global delivery charges (২টা zone)
 // ============================================================
@@ -666,17 +567,32 @@ app.get(
   }),
 );
 
+// ✅ নতুন: সেকশন রি-অর্ডার (উপরে-নিচে)
+app.put(
+  "/api/admin/homepage/sections/reorder/bulk",
+  admin,
+  wrap(async (req, res) => {
+    const { ids } = req.body;
+    if (!Array.isArray(ids))
+      return res.status(400).json({ message: "Invalid IDs list." });
+    await Promise.all(
+      ids.map((id, i) =>
+        HomepageSection.findByIdAndUpdate(id, { sortOrder: i }),
+      ),
+    );
+    res.json({ ok: true, message: "Sections reordered." });
+  }),
+);
+
 // --------------------
 // Public products — ✅ Map-safe serialization
 // --------------------
-
 app.get(
   "/api/products",
   wrap(async (req, res) => {
     try {
       const filter = { active: true };
       const query = String(req.query.q || "").trim();
-
       if (query) {
         const safeQuery = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
         filter.$or = [
@@ -684,27 +600,18 @@ app.get(
           { description: { $regex: safeQuery, $options: "i" } },
         ];
       }
-
       if (req.query.category && req.query.category !== "All") {
         filter.category = String(req.query.category);
       }
-
       const products = await Product.find(filter)
         .sort({ createdAt: -1 })
         .limit(200)
         .lean();
-
-      const safeProducts = products.map(serializeProduct);
-
-      console.log(`[GET /api/products] found=${safeProducts.length}`);
-
-      res.json(safeProducts);
+      res.json(products.map(serializeProduct));
     } catch (err) {
-      console.error("[GET /api/products] error:", err);
-      res.status(500).json({
-        message: "Failed to load products.",
-        error: err.message,
-      });
+      res
+        .status(500)
+        .json({ message: "Failed to load products.", error: err.message });
     }
   }),
 );
@@ -712,41 +619,28 @@ app.get(
 // --------------------
 // Product details
 // --------------------
-
 app.get(
   "/api/products/:slug",
   wrap(async (req, res) => {
     try {
       const conditions = [{ slug: req.params.slug }];
-
       if (mongoose.isValidObjectId(req.params.slug)) {
         conditions.push({ _id: req.params.slug });
       }
-
-      const product = await Product.findOne({
-        $or: conditions,
-        active: true,
-      })
+      const product = await Product.findOne({ $or: conditions, active: true })
         .sort({ createdAt: -1 })
         .lean();
-
       if (!product) {
         return res.status(404).json({ message: "Product not found." });
       }
-
-      const safeProduct = serializeProduct(product);
-
       const reviews = await Review.find({ product: product._id })
         .sort({ createdAt: -1 })
         .lean();
-
-      res.json({ product: safeProduct, reviews });
+      res.json({ product: serializeProduct(product), reviews });
     } catch (err) {
-      console.error("[GET /api/products/:slug] error:", err);
-      res.status(500).json({
-        message: "Failed to load product.",
-        error: err.message,
-      });
+      res
+        .status(500)
+        .json({ message: "Failed to load product.", error: err.message });
     }
   }),
 );
@@ -754,29 +648,24 @@ app.get(
 // --------------------
 // Product reviews
 // --------------------
-
 app.post(
   "/api/products/:id/reviews",
   auth,
   wrap(async (req, res) => {
     const rating = Number(req.body.rating);
     const comment = String(req.body.comment || "").trim();
-
     if (!Number.isInteger(rating) || rating < 1 || rating > 5 || !comment) {
       return res.status(400).json({ message: "Rating and review required." });
     }
-
     const [product, user] = await Promise.all([
       Product.findById(req.params.id),
       User.findById(req.userId),
     ]);
-
     if (!product || !user) {
       return res.status(404).json({
         message: "Please login and Order first to review this product.",
       });
     }
-
     const review = await Review.findOneAndUpdate(
       { product: product._id, user: user._id },
       {
@@ -793,7 +682,6 @@ app.post(
         setDefaultsOnInsert: true,
       },
     );
-
     res.status(201).json(review);
   }),
 );
@@ -801,7 +689,6 @@ app.post(
 // --------------------
 // Public banners
 // --------------------
-
 app.get(
   "/api/banners",
   wrap(async (_req, res) => {
@@ -821,12 +708,9 @@ app.get(
     const sections = await HomepageSection.find({ active: true })
       .sort({ sortOrder: 1 })
       .lean();
-
     const out = [];
-
     for (const s of sections) {
       let products = [];
-
       if (
         s.mode === "manual" &&
         Array.isArray(s.productIds) &&
@@ -836,7 +720,6 @@ app.get(
           _id: { $in: s.productIds },
           active: true,
         }).lean();
-
         const map = new Map(found.map((p) => [String(p._id), p]));
         products = s.productIds
           .map((id) => map.get(String(id)))
@@ -859,7 +742,6 @@ app.get(
           { $sort: { qty: -1 } },
           { $limit: Number(s.limit || 8) },
         ]);
-
         const ids = top.map((t) => t._id).filter(Boolean);
         const found = await Product.find({
           _id: { $in: ids },
@@ -884,7 +766,6 @@ app.get(
             .lean()
         ).map(serializeProduct);
       } else {
-        // auto
         const filter = { active: true };
         if (s.category) filter.category = s.category;
         products = (
@@ -894,7 +775,6 @@ app.get(
             .lean()
         ).map(serializeProduct);
       }
-
       out.push({
         _id: s._id,
         key: s.key,
@@ -906,13 +786,12 @@ app.get(
         products,
       });
     }
-
     res.json(out);
   }),
 );
 
 // ============================================================
-// ✅ Admin — homepage sections CRUD
+// ✅ Admin — homepage sections CRUD & Reorder
 // ============================================================
 app.get(
   "/api/admin/homepage/sections",
@@ -932,16 +811,13 @@ app.post(
       .trim()
       .toLowerCase()
       .replace(/[^a-z0-9_-]+/g, "-");
-
     if (!key) {
       return res.status(400).json({ message: "Section key required." });
     }
-
     const exists = await HomepageSection.findOne({ key });
     if (exists) {
       return res.status(409).json({ message: "Section key already exists." });
     }
-
     const section = await HomepageSection.create({
       key,
       title: body.title || "",
@@ -958,7 +834,6 @@ app.post(
       active: body.active !== false,
       sortOrder: Number(body.sortOrder || 0),
     });
-
     res.status(201).json(section);
   }),
 );
@@ -970,10 +845,8 @@ app.patch(
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid section ID." });
     }
-
     const body = req.body || {};
     const update = {};
-
     if (body.title !== undefined) update.title = String(body.title);
     if (body.subtitle !== undefined) update.subtitle = String(body.subtitle);
     if (body.eyebrow !== undefined) update.eyebrow = String(body.eyebrow);
@@ -996,17 +869,13 @@ app.patch(
     if (body.active !== undefined) update.active = Boolean(body.active);
     if (body.sortOrder !== undefined)
       update.sortOrder = Number(body.sortOrder || 0);
-
     const section = await HomepageSection.findByIdAndUpdate(
       req.params.id,
       update,
       { new: true, runValidators: true },
     );
-
-    if (!section) {
+    if (!section)
       return res.status(404).json({ message: "Section not found." });
-    }
-
     res.json(section);
   }),
 );
@@ -1018,123 +887,229 @@ app.delete(
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid section ID." });
     }
-
     const section = await HomepageSection.findByIdAndDelete(req.params.id);
-    if (!section) {
+    if (!section)
       return res.status(404).json({ message: "Section not found." });
-    }
-
     res.json({ message: "Section deleted." });
   }),
 );
 
 // ============================================================
-// Dynamic store pages — public read + admin CRUD
+// ✅ NEW — Special Products (২টি স্পেশাল প্রোডাক্ট)
 // ============================================================
 app.get(
-  "/api/pages/:slug",
+  "/api/special-products",
   wrap(async (req, res) => {
-    const page = await StorePage.findOne({
-      slug: String(req.params.slug).toLowerCase(),
-      published: true,
-    }).lean();
-    if (!page) return res.status(404).json({ message: "Page not found." });
-    res.json(page);
+    try {
+      const items = await SpecialProduct.find({ active: true })
+        .sort({ sortOrder: 1, createdAt: -1 })
+        .populate("product")
+        .lean();
+      // ফিল্টার করে শুধু ভ্যালিড প্রোডাক্টগুলো রাখা
+      const validItems = items.filter((i) => i.product);
+      res.json(validItems);
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
   }),
 );
 
 app.get(
-  "/api/admin/pages",
+  "/api/admin/special-products",
   admin,
-  wrap(async (_req, res) => {
-    const pages = await StorePage.find().sort({ updatedAt: -1 }).lean();
-    res.json(pages);
+  wrap(async (req, res) => {
+    try {
+      const items = await SpecialProduct.find()
+        .sort({ sortOrder: 1, createdAt: -1 })
+        .populate("product")
+        .lean();
+      res.json(items);
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
   }),
 );
 
 app.post(
-  "/api/admin/pages",
+  "/api/admin/special-products",
   admin,
   wrap(async (req, res) => {
-    const title = String(req.body.title || "").trim();
-    const slug = String(req.body.slug || "")
-      .trim()
-      .toLowerCase()
-      .replace(/[^a-z0-9-]+/g, "-")
-      .replace(/^-|-$/g, "");
-    const content = String(req.body.content || "");
-    if (!title || !slug || !content.trim())
-      return res
-        .status(400)
-        .json({ message: "Title, slug and content are required." });
-    if (await StorePage.findOne({ slug }))
-      return res.status(409).json({ message: "This page URL already exists." });
-    const page = await StorePage.create({
-      title,
-      slug,
-      content,
-      published: req.body.published !== false,
-    });
-    res.status(201).json(page);
+    try {
+      const { productId, title, subtitle, badge, accentColor } = req.body;
+      const product = await Product.findById(productId);
+      if (!product)
+        return res.status(404).json({ message: "Product not found." });
+
+      const count = await SpecialProduct.countDocuments();
+      if (count >= 2) {
+        return res
+          .status(400)
+          .json({ message: "Maximum 2 special products allowed." });
+      }
+
+      const item = await SpecialProduct.create({
+        product: productId,
+        title: title || product.title,
+        subtitle: subtitle || "",
+        badge: badge || "SPECIAL",
+        accentColor: accentColor || "#F54900",
+        sortOrder: count,
+      });
+      await item.populate("product");
+      res.status(201).json(item);
+    } catch (e) {
+      res.status(400).json({ message: e.message });
+    }
   }),
 );
 
-app.patch(
-  "/api/admin/pages/:id",
+// ✅ নতুন: স্পেশাল প্রোডাক্ট রি-অর্ডার
+app.put(
+  "/api/admin/special-products/reorder/bulk",
   admin,
   wrap(async (req, res) => {
-    if (!mongoose.isValidObjectId(req.params.id))
-      return res.status(400).json({ message: "Invalid page ID." });
-    const update = {};
-    if (req.body.title !== undefined)
-      update.title = String(req.body.title).trim();
-    if (req.body.content !== undefined)
-      update.content = String(req.body.content);
-    if (req.body.published !== undefined)
-      update.published = Boolean(req.body.published);
-    if (req.body.slug !== undefined) {
-      const slug = String(req.body.slug)
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9-]+/g, "-")
-        .replace(/^-|-$/g, "");
-      if (!slug)
-        return res.status(400).json({ message: "Valid slug required." });
-      const duplicate = await StorePage.findOne({
-        slug,
-        _id: { $ne: req.params.id },
-      });
-      if (duplicate)
-        return res
-          .status(409)
-          .json({ message: "This page URL already exists." });
-      update.slug = slug;
+    const { ids } = req.body;
+    if (!Array.isArray(ids))
+      return res.status(400).json({ message: "Invalid IDs." });
+    await Promise.all(
+      ids.map((id, i) =>
+        SpecialProduct.findByIdAndUpdate(id, { sortOrder: i }),
+      ),
+    );
+    res.json({ ok: true, message: "Reordered." });
+  }),
+);
+
+app.put(
+  "/api/admin/special-products/:id",
+  admin,
+  wrap(async (req, res) => {
+    try {
+      const item = await SpecialProduct.findByIdAndUpdate(
+        req.params.id,
+        req.body,
+        { new: true },
+      ).populate("product");
+      if (!item) return res.status(404).json({ message: "Not found." });
+      res.json(item);
+    } catch (e) {
+      res.status(400).json({ message: e.message });
     }
-    const page = await StorePage.findByIdAndUpdate(req.params.id, update, {
-      new: true,
-      runValidators: true,
-    });
-    if (!page) return res.status(404).json({ message: "Page not found." });
-    res.json(page);
   }),
 );
 
 app.delete(
-  "/api/admin/pages/:id",
+  "/api/admin/special-products/:id",
   admin,
   wrap(async (req, res) => {
-    if (!mongoose.isValidObjectId(req.params.id))
-      return res.status(400).json({ message: "Invalid page ID." });
-    const page = await StorePage.findByIdAndDelete(req.params.id);
-    if (!page) return res.status(404).json({ message: "Page not found." });
-    res.json({ message: "Page deleted." });
+    try {
+      await SpecialProduct.findByIdAndDelete(req.params.id);
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(400).json({ message: e.message });
+    }
+  }),
+);
+
+// ============================================================
+// ✅ NEW — Dynamic Store Pages (HTML/CSS Pages)
+// ============================================================
+// Public: Navbar-এর জন্য লিস্ট
+app.get(
+  "/api/store-pages/nav",
+  wrap(async (req, res) => {
+    try {
+      const pages = await StorePage.find({ published: true, showInNav: true })
+        .sort({ navOrder: 1 })
+        .select("title slug navOrder")
+        .lean();
+      res.json(pages);
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  }),
+);
+
+// Public: একটি নির্দিষ্ট পেজ
+app.get(
+  "/api/store-pages/:slug",
+  wrap(async (req, res) => {
+    try {
+      const page = await StorePage.findOne({
+        slug: req.params.slug,
+        published: true,
+      }).lean();
+      if (!page) return res.status(404).json({ message: "Page not found." });
+      res.json(page);
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  }),
+);
+
+// Admin: সব পেজ লিস্ট
+app.get(
+  "/api/admin/store-pages",
+  admin,
+  wrap(async (_req, res) => {
+    try {
+      const pages = await StorePage.find().sort({ navOrder: 1 }).lean();
+      res.json(pages);
+    } catch (e) {
+      res.status(500).json({ message: e.message });
+    }
+  }),
+);
+
+// Admin: নতুন পেজ তৈরি
+app.post(
+  "/api/admin/store-pages",
+  admin,
+  wrap(async (req, res) => {
+    try {
+      const page = await StorePage.create(req.body);
+      res.status(201).json(page);
+    } catch (e) {
+      res.status(400).json({ message: e.message });
+    }
+  }),
+);
+
+// Admin: পেজ আপডেট
+app.put(
+  "/api/admin/store-pages/:id",
+  admin,
+  wrap(async (req, res) => {
+    try {
+      const page = await StorePage.findByIdAndUpdate(req.params.id, req.body, {
+        new: true,
+        runValidators: true,
+      });
+      if (!page) return res.status(404).json({ message: "Page not found." });
+      res.json(page);
+    } catch (e) {
+      res.status(400).json({ message: e.message });
+    }
+  }),
+);
+
+// Admin: পেজ ডিলিট
+app.delete(
+  "/api/admin/store-pages/:id",
+  admin,
+  wrap(async (req, res) => {
+    try {
+      await StorePage.findByIdAndDelete(req.params.id);
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(400).json({ message: e.message });
+    }
   }),
 );
 
 // --------------------
 // Image uploads — Cloudinary
 // --------------------
-
 app.post(
   "/api/uploads/image",
   admin,
@@ -1155,23 +1130,19 @@ app.post(
   admin,
   wrap(async (req, res) => {
     const images = req.body.images;
-
     if (!Array.isArray(images) || images.length === 0) {
       return res.status(400).json({ message: "Images array is required." });
     }
-
     if (images.length > 10) {
       return res
         .status(400)
         .json({ message: "Maximum 10 images per request." });
     }
-
     const imageUrls = await Promise.all(
       images.map((imageData) =>
         uploadToCloudinary(imageData, "take-it-easy/products"),
       ),
     );
-
     res.status(201).json({ imageUrls });
   }),
 );
@@ -1184,12 +1155,10 @@ app.post(
         .status(400)
         .json({ message: "Payment screenshot is required." });
     }
-
     const imageUrl = await uploadToCloudinary(
       req.body.imageData,
       "take-it-easy/payments",
     );
-
     res.status(201).json({ imageUrl });
   }),
 );
@@ -1197,7 +1166,6 @@ app.post(
 // ============================================================
 // ✅ Admin settings (global delivery charges — ২টা zone)
 // ============================================================
-
 app.get(
   "/api/admin/settings",
   admin,
@@ -1209,7 +1177,6 @@ app.get(
         deliveryCharges: { dhaka: 60, outside: 130 },
       });
     }
-
     const d = s.deliveryCharges || {};
     res.json({
       deliveryCharges: {
@@ -1227,18 +1194,16 @@ app.patch(
     const body = req.body.deliveryCharges || {};
     const dhaka = Number(body.dhaka);
     const outside = Number(body.outside);
-
     if (
       !Number.isFinite(dhaka) ||
       !Number.isFinite(outside) ||
       dhaka < 0 ||
       outside < 0
     ) {
-      return res.status(400).json({
-        message: "Valid delivery charges required for both zones.",
-      });
+      return res
+        .status(400)
+        .json({ message: "Valid delivery charges required for both zones." });
     }
-
     const s = await Settings.findOneAndUpdate(
       { key: "global" },
       {
@@ -1249,7 +1214,6 @@ app.patch(
       },
       { upsert: true, new: true, setDefaultsOnInsert: true },
     );
-
     const d = s.deliveryCharges || {};
     res.json({
       deliveryCharges: {
@@ -1263,54 +1227,41 @@ app.patch(
 // --------------------
 // Admin product management
 // --------------------
-
 app.get(
   "/api/admin/products",
   admin,
   wrap(async (_req, res) => {
     try {
       const products = await Product.find().sort({ createdAt: -1 }).lean();
-
-      const safeProducts = products.map(serializeProduct);
-
-      console.log(`[GET /api/admin/products] found=${safeProducts.length}`);
-
-      res.json(safeProducts);
+      res.json(products.map(serializeProduct));
     } catch (err) {
-      console.error("[GET /api/admin/products] error:", err);
-      res.status(500).json({
-        message: "Failed to load products.",
-        error: err.message,
-      });
+      res
+        .status(500)
+        .json({ message: "Failed to load products.", error: err.message });
     }
   }),
 );
 
-// ✅ POST — duplicate title allow, unique slug always
 app.post(
   "/api/admin/products",
   admin,
   wrap(async (req, res) => {
     const body = req.body;
     const price = Number(body.price);
-
     if (!body.title?.trim() || !Number.isFinite(price) || price < 0) {
-      return res.status(400).json({
-        message: "Title and valid price required.",
-      });
+      return res
+        .status(400)
+        .json({ message: "Title and valid price required." });
     }
-
     const sizes = Array.isArray(body.sizes) ? body.sizes : [];
     const rawSizeStock =
       body.sizeStock && typeof body.sizeStock === "object"
         ? body.sizeStock
         : {};
     const sizeStock = buildSizeStock(sizes, rawSizeStock);
-
     const totalStock = sizes.length
       ? sumSizeStock(sizeStock)
       : Math.max(0, Number(body.stock || 0));
-
     const dc = body.deliveryCharges || {};
     const deliveryCharges = {
       dhaka: Math.max(0, Number(dc.dhaka || 0)),
@@ -1320,7 +1271,6 @@ app.post(
     try {
       const product = await Product.create({
         title: body.title.trim(),
-        // ✅ Unique slug — duplicate title allow
         slug: generateUniqueSlug(body.title),
         description: body.description || "",
         price,
@@ -1344,15 +1294,11 @@ app.post(
         tags: Array.isArray(body.tags) ? body.tags : [],
         active: body.active !== false,
       });
-
       res.status(201).json(serializeProduct(product));
     } catch (err) {
-      // ✅ Duplicate key error ধরা
       if (err.code === 11000) {
-        console.error("[POST product] Duplicate key:", err.message);
         return res.status(409).json({
-          message:
-            "A duplicate key error occurred. Please try again with a different title or contact support.",
+          message: "Duplicate key error. Please try again.",
           error: err.message,
         });
       }
@@ -1361,7 +1307,6 @@ app.post(
   }),
 );
 
-// ✅ PATCH — unique slug regenerate
 app.patch(
   "/api/admin/products/:id",
   admin,
@@ -1369,11 +1314,9 @@ app.patch(
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid product ID." });
     }
-
     const existing = await Product.findById(req.params.id);
-    if (!existing) {
+    if (!existing)
       return res.status(404).json({ message: "Product not found." });
-    }
 
     const allowedFields = [
       "title",
@@ -1394,12 +1337,10 @@ app.patch(
       "tags",
       "active",
     ];
-
     const update = {};
 
     for (const field of allowedFields) {
       if (req.body[field] === undefined) continue;
-
       if (field === "deliveryCharges") {
         const raw = req.body.deliveryCharges || {};
         update.deliveryCharges = {
@@ -1408,7 +1349,6 @@ app.patch(
         };
         continue;
       }
-
       if (
         [
           "price",
@@ -1419,18 +1359,15 @@ app.patch(
         ].includes(field)
       ) {
         const num = Number(req.body[field]);
-        if (!Number.isFinite(num)) {
-          return res.status(400).json({
-            message: `Invalid value for ${field}.`,
-          });
-        }
-        if (field === "discountPercent") {
+        if (!Number.isFinite(num))
+          return res
+            .status(400)
+            .json({ message: `Invalid value for ${field}.` });
+        if (field === "discountPercent")
           update[field] = Math.max(0, Math.min(90, num));
-        } else if (field === "cost" || field === "deliveryCharge") {
+        else if (field === "cost" || field === "deliveryCharge")
           update[field] = Math.max(0, num);
-        } else {
-          update[field] = num;
-        }
+        else update[field] = num;
       } else if (["images", "sizes", "colors", "tags"].includes(field)) {
         update[field] = Array.isArray(req.body[field]) ? req.body[field] : [];
       } else if (field === "active") {
@@ -1441,20 +1378,16 @@ app.patch(
     }
 
     if (Object.keys(update).length === 0 && req.body.sizeStock === undefined) {
-      return res.status(400).json({
-        message: "No valid product fields provided.",
-      });
+      return res
+        .status(400)
+        .json({ message: "No valid product fields provided." });
     }
-
     if (update.title?.trim()) {
       update.title = update.title.trim();
-      // ✅ Unique slug
       update.slug = generateUniqueSlug(update.title);
     }
-
     const nextSizes =
       update.sizes !== undefined ? update.sizes : existing.sizes || [];
-
     const shouldUpdateSizeStock =
       req.body.sizeStock !== undefined || update.sizes !== undefined;
 
@@ -1463,7 +1396,6 @@ app.patch(
       const rawSizeStock =
         req.body.sizeStock !== undefined ? req.body.sizeStock : prevSizeStock;
       const nextSizeStock = buildSizeStock(nextSizes, rawSizeStock);
-
       update.sizeStock = nextSizeStock;
       update.stock = nextSizes.length
         ? sumSizeStock(nextSizeStock)
@@ -1477,15 +1409,13 @@ app.patch(
         new: true,
         runValidators: true,
       }).lean();
-
       res.json(serializeProduct(product));
     } catch (err) {
-      if (err.code === 11000) {
+      if (err.code === 11000)
         return res.status(409).json({
           message: "Duplicate key error. Please try again.",
           error: err.message,
         });
-      }
       throw err;
     }
   }),
@@ -1498,13 +1428,9 @@ app.delete(
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid product ID." });
     }
-
     const product = await Product.findByIdAndDelete(req.params.id);
-
-    if (!product) {
+    if (!product)
       return res.status(404).json({ message: "Product not found." });
-    }
-
     await Review.deleteMany({ product: product._id });
     res.json({ message: "Product deleted." });
   }),
@@ -1513,7 +1439,6 @@ app.delete(
 // --------------------
 // Admin banner management
 // --------------------
-
 app.get(
   "/api/admin/banners",
   admin,
@@ -1528,15 +1453,12 @@ app.post(
   admin,
   wrap(async (req, res) => {
     const body = req.body;
-    if (!body.imageUrl) {
+    if (!body.imageUrl)
       return res.status(400).json({ message: "Banner image required." });
-    }
-
     const banner = await Banner.create({
       ...body,
       sortOrder: Number(body.sortOrder || 0),
     });
-
     res.status(201).json(banner);
   }),
 );
@@ -1548,7 +1470,6 @@ app.patch(
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid banner ID." });
     }
-
     const allowedFields = [
       "title",
       "subtitle",
@@ -1557,25 +1478,18 @@ app.patch(
       "active",
       "sortOrder",
     ];
-
     const update = {};
-
     for (const field of allowedFields) {
       if (req.body[field] !== undefined) {
         update[field] =
           field === "sortOrder" ? Number(req.body[field]) : req.body[field];
       }
     }
-
     const banner = await Banner.findByIdAndUpdate(req.params.id, update, {
       new: true,
       runValidators: true,
     });
-
-    if (!banner) {
-      return res.status(404).json({ message: "Banner not found." });
-    }
-
+    if (!banner) return res.status(404).json({ message: "Banner not found." });
     res.json(banner);
   }),
 );
@@ -1587,12 +1501,8 @@ app.delete(
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid banner ID." });
     }
-
     const banner = await Banner.findByIdAndDelete(req.params.id);
-    if (!banner) {
-      return res.status(404).json({ message: "Banner not found." });
-    }
-
+    if (!banner) return res.status(404).json({ message: "Banner not found." });
     res.json({ message: "Banner deleted." });
   }),
 );
@@ -1600,12 +1510,10 @@ app.delete(
 // --------------------
 // ✅ Create an order — ২টা zone
 // --------------------
-
 app.post(
   "/api/orders",
   wrap(async (req, res) => {
     const body = req.body;
-
     if (
       !body.customerName?.trim() ||
       !body.phone?.trim() ||
@@ -1613,11 +1521,10 @@ app.post(
       !Array.isArray(body.items) ||
       body.items.length === 0
     ) {
-      return res.status(400).json({
-        message: "Name, phone, address and cart items required.",
-      });
+      return res
+        .status(400)
+        .json({ message: "Name, phone, address and cart items required." });
     }
-
     const paymentMethods = ["cod", "bkash", "nagad", "rocket"];
     const method = paymentMethods.includes(body.paymentMethod)
       ? body.paymentMethod
@@ -1628,9 +1535,9 @@ app.post(
       !String(body.transactionId || "").trim() &&
       !String(body.paymentScreenshot || "").trim()
     ) {
-      return res.status(400).json({
-        message: "Enter transaction ID or upload screenshot.",
-      });
+      return res
+        .status(400)
+        .json({ message: "Enter transaction ID or upload screenshot." });
     }
 
     const productIds = body.items.map((item) => item.productId);
@@ -1638,30 +1545,22 @@ app.post(
       _id: { $in: productIds },
       active: true,
     });
-
     const productMap = new Map(
       products.map((product) => [String(product._id), product]),
     );
-
     const items = [];
 
     for (const item of body.items) {
       const product = productMap.get(String(item.productId));
-
-      if (!product) {
-        return res.status(400).json({
-          message: "A product is no longer available.",
-        });
-      }
-
+      if (!product)
+        return res
+          .status(400)
+          .json({ message: "A product is no longer available." });
       const quantity = Number(item.quantity || 1);
-
       if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100) {
         return res.status(400).json({ message: "Invalid product quantity." });
       }
-
       const size = String(item.size || "");
-
       const sizeStockObj = normalizeSizeStock(product.sizeStock);
 
       if (size && sizeStockObj[size] !== undefined) {
@@ -1676,7 +1575,6 @@ app.post(
           message: `${product.title} — only ${product.stock} left in stock.`,
         });
       }
-
       items.push({
         product: product._id,
         title: product.title,
@@ -1687,52 +1585,33 @@ app.post(
       });
     }
 
-    // ✅ FIXED: Stock update — atomic (race condition fix)
     for (const item of body.items) {
       const product = productMap.get(String(item.productId));
       const quantity = Number(item.quantity || 1);
       const size = String(item.size || "");
-
       const sizeStockObj = normalizeSizeStock(product.sizeStock);
       const hasSizeStock = size && sizeStockObj[size] !== undefined;
 
       if (hasSizeStock) {
-        // ✅ Atomic decrement with $gte check
         const updated = await Product.findOneAndUpdate(
-          {
-            _id: product._id,
-            [`sizeStock.${size}`]: { $gte: quantity },
-          },
-          {
-            $inc: {
-              [`sizeStock.${size}`]: -quantity,
-              stock: -quantity,
-            },
-          },
+          { _id: product._id, [`sizeStock.${size}`]: { $gte: quantity } },
+          { $inc: { [`sizeStock.${size}`]: -quantity, stock: -quantity } },
           { new: true },
         );
-
-        if (!updated) {
-          return res.status(400).json({
-            message: `${product.title} (Size: ${size}) স্টক শেষ।`,
-          });
-        }
+        if (!updated)
+          return res
+            .status(400)
+            .json({ message: `${product.title} (Size: ${size}) স্টক শেষ।` });
       } else {
-        // ✅ Atomic decrement for general stock
         const updated = await Product.findOneAndUpdate(
-          {
-            _id: product._id,
-            stock: { $gte: quantity },
-          },
+          { _id: product._id, stock: { $gte: quantity } },
           { $inc: { stock: -quantity } },
           { new: true },
         );
-
-        if (!updated) {
-          return res.status(400).json({
-            message: `${product.title} স্টক শেষ।`,
-          });
-        }
+        if (!updated)
+          return res
+            .status(400)
+            .json({ message: `${product.title} স্টক শেষ।` });
       }
     }
 
@@ -1740,14 +1619,11 @@ app.post(
       (sum, item) => sum + item.price * item.quantity,
       0,
     );
-
     const bodyZone = String(body.deliveryZone || "").trim();
     const zone = VALID_ZONES.includes(bodyZone)
       ? bodyZone
       : detectDeliveryZoneFromCity(body.city, body.address);
-
     const globalCharges = await getGlobalDeliveryCharges();
-
     const productZoneCharges = products
       .map((p) => {
         const dc = p.deliveryCharges || {};
@@ -1759,12 +1635,10 @@ app.post(
     const autoDelivery = productZoneCharges.length
       ? Math.max(...productZoneCharges)
       : globalCharges[zone];
-
     const requestedDelivery = Number(body.deliveryCharge ?? autoDelivery);
     const deliveryCharge = Number.isFinite(requestedDelivery)
       ? Math.max(0, requestedDelivery)
       : autoDelivery;
-
     const orderNumber =
       `TIE-${Date.now().toString(36).toUpperCase()}-` +
       Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -1775,9 +1649,7 @@ app.post(
       if (decoded.role === "customer" && decoded.sub) {
         userId = decoded.sub;
       }
-    } catch {
-      // Guest checkout
-    }
+    } catch {}
 
     const order = await Order.create({
       orderNumber,
@@ -1800,21 +1672,17 @@ app.post(
 
     const formatMoney = (amount) =>
       `৳${Number(amount || 0).toLocaleString("en-BD")}`;
-
     const paymentLabels = {
       cod: "Cash on Delivery (COD)",
       bkash: "bKash",
       nagad: "Nagad",
       rocket: "Rocket",
     };
-
     const zoneLabels = { dhaka: "Inside Dhaka", outside: "Outside Dhaka" };
-
     const itemList = items
       .map((item, index) => {
         const sizeText = item.size ? ` | Size: ${item.size}` : "";
         const lineTotal = item.price * item.quantity;
-
         return [
           `${index + 1}. ${item.title}`,
           `   Quantity: ${item.quantity}${sizeText}`,
@@ -1828,7 +1696,6 @@ app.post(
       .map((part) => String(part || "").trim())
       .filter(Boolean)
       .join(", ");
-
     const paymentDetails =
       method === "cod"
         ? "Payment Status: Pay on delivery"
@@ -1878,7 +1745,6 @@ app.post(
     } catch (error) {
       console.error("Telegram notification failed:", error.message);
     }
-
     try {
       orderEvents.emit("new-order", {
         _id: order._id,
@@ -1904,7 +1770,6 @@ app.post(
       status: order.status,
       total: order.total,
       deliveryZone: order.deliveryZone,
-      // Return only server-validated product data needed by browser Purchase tracking.
       items: order.items.map((item) => ({
         productId: String(item.product),
         title: item.title,
@@ -1918,29 +1783,24 @@ app.post(
 // --------------------
 // Track an order
 // --------------------
-
 app.post(
   "/api/orders/track",
   wrap(async (req, res) => {
     const orderNumber = String(req.body.orderNumber || "").trim();
     const phone = String(req.body.phone || "").trim();
-
     if (!orderNumber || !phone) {
-      return res.status(400).json({
-        message: "Order number and phone are required.",
-      });
+      return res
+        .status(400)
+        .json({ message: "Order number and phone are required." });
     }
-
     const order = await Order.findOne({ orderNumber, phone })
       .select("-user -email -paymentScreenshot -transactionId")
       .lean();
-
     if (!order) {
-      return res.status(404).json({
-        message: "Order number and phone did not match.",
-      });
+      return res
+        .status(404)
+        .json({ message: "Order number and phone did not match." });
     }
-
     res.json(order);
   }),
 );
@@ -1948,7 +1808,6 @@ app.post(
 // --------------------
 // Customer order history
 // --------------------
-
 app.get(
   "/api/orders/mine",
   auth,
@@ -1957,7 +1816,6 @@ app.get(
       .select("-paymentScreenshot -transactionId")
       .sort({ createdAt: -1 })
       .lean();
-
     res.json(orders);
   }),
 );
@@ -1965,7 +1823,6 @@ app.get(
 // --------------------
 // Admin order management
 // --------------------
-
 app.get(
   "/api/admin/orders/new",
   admin,
@@ -1974,7 +1831,6 @@ app.get(
       .sort({ createdAt: -1 })
       .limit(100)
       .lean();
-
     res.json(orders);
   }),
 );
@@ -1995,9 +1851,7 @@ app.patch(
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid order ID." });
     }
-
     const update = {};
-
     const allowedStatuses = [
       "pending",
       "confirmed",
@@ -2006,7 +1860,6 @@ app.patch(
       "delivered",
       "cancelled",
     ];
-
     const allowedPaymentStatuses = [
       "not_required",
       "pending_verification",
@@ -2014,28 +1867,22 @@ app.patch(
       "rejected",
     ];
 
-    if (allowedStatuses.includes(req.body.status)) {
+    if (allowedStatuses.includes(req.body.status))
       update.status = req.body.status;
-    }
-
-    if (allowedPaymentStatuses.includes(req.body.paymentStatus)) {
+    if (allowedPaymentStatuses.includes(req.body.paymentStatus))
       update.paymentStatus = req.body.paymentStatus;
-    }
 
     if (Object.keys(update).length === 0) {
-      return res.status(400).json({
-        message: "No valid order changes provided.",
-      });
+      return res
+        .status(400)
+        .json({ message: "No valid order changes provided." });
     }
 
     const order = await Order.findByIdAndUpdate(req.params.id, update, {
       new: true,
       runValidators: true,
     });
-
-    if (!order) {
-      return res.status(404).json({ message: "Order not found." });
-    }
+    if (!order) return res.status(404).json({ message: "Order not found." });
 
     try {
       orderEvents.emit("order-updated", {
@@ -2047,7 +1894,6 @@ app.patch(
     } catch (error) {
       console.error("SSE emit failed:", error.message);
     }
-
     res.json(order);
   }),
 );
@@ -2062,20 +1908,14 @@ app.patch(
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid order ID." });
     }
-
     const newCharge = Number(req.body.deliveryCharge);
-
     if (!Number.isFinite(newCharge) || newCharge < 0) {
       return res
         .status(400)
         .json({ message: "Valid delivery charge required." });
     }
-
     const order = await Order.findById(req.params.id);
-
-    if (!order) {
-      return res.status(404).json({ message: "Order not found." });
-    }
+    if (!order) return res.status(404).json({ message: "Order not found." });
 
     order.deliveryCharge = newCharge;
     order.total = Math.max(
@@ -2098,7 +1938,6 @@ app.patch(
     } catch (error) {
       console.error("SSE emit failed:", error.message);
     }
-
     res.json({
       message: "Delivery charge updated",
       order: {
@@ -2121,48 +1960,35 @@ app.patch(
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid order ID." });
     }
-
     const type = String(req.body.discountType || "none");
     const value = Number(req.body.discountValue || 0);
     const note = String(req.body.discountNote || "").slice(0, 200);
 
-    if (!["none", "fixed", "percent"].includes(type)) {
+    if (!["none", "fixed", "percent"].includes(type))
       return res.status(400).json({ message: "Invalid discount type." });
-    }
-
-    if (!Number.isFinite(value) || value < 0) {
+    if (!Number.isFinite(value) || value < 0)
       return res.status(400).json({ message: "Invalid discount value." });
-    }
-
-    if (type === "percent" && value > 100) {
+    if (type === "percent" && value > 100)
       return res
         .status(400)
         .json({ message: "Percent discount can't exceed 100." });
-    }
 
     const order = await Order.findById(req.params.id);
-
-    if (!order) {
-      return res.status(404).json({ message: "Order not found." });
-    }
+    if (!order) return res.status(404).json({ message: "Order not found." });
 
     const subtotal = Number(order.subtotal || 0);
     const delivery = Number(order.deliveryCharge || 0);
-
-    // Admin discount applies to product subtotal only. Delivery remains payable.
     let discountAmount = 0;
-    if (type === "fixed") {
-      discountAmount = Math.min(value, subtotal);
-    } else if (type === "percent") {
+
+    if (type === "fixed") discountAmount = Math.min(value, subtotal);
+    else if (type === "percent")
       discountAmount = Math.round((subtotal * value) / 100);
-    }
 
     order.discountType = type;
     order.discountValue = type === "none" ? 0 : value;
     order.discountAmount = discountAmount;
     order.discountNote = type === "none" ? "" : note;
     order.total = Math.max(0, subtotal + delivery - discountAmount);
-
     await order.save();
 
     try {
@@ -2177,7 +2003,6 @@ app.patch(
     } catch (error) {
       console.error("SSE emit failed:", error.message);
     }
-
     res.json({
       message: "Discount updated",
       order: {
@@ -2203,12 +2028,8 @@ app.delete(
     if (!mongoose.isValidObjectId(req.params.id)) {
       return res.status(400).json({ message: "Invalid order ID." });
     }
-
     const order = await Order.findByIdAndDelete(req.params.id);
-
-    if (!order) {
-      return res.status(404).json({ message: "Order not found." });
-    }
+    if (!order) return res.status(404).json({ message: "Order not found." });
 
     try {
       orderEvents.emit("order-updated", {
@@ -2220,7 +2041,6 @@ app.delete(
     } catch (error) {
       console.error("SSE emit failed:", error.message);
     }
-
     res.json({
       message: "Order deleted successfully.",
       orderId: order._id,
@@ -2237,27 +2057,24 @@ app.get(
   admin,
   wrap(async (req, res) => {
     const filter = buildReportFilter(req.query);
-
     const orders = await Order.find(filter).lean();
     const products = await Product.find().lean();
-
     const costMap = new Map();
     for (const p of products) {
       costMap.set(String(p._id), Number(p.cost || 0));
     }
 
-    let totalRevenue = 0;
-    let totalCost = 0;
-    let totalProfit = 0;
-    let totalLoss = 0;
-    let totalWaste = 0;
-    let deliveredOrders = 0;
-    let cancelledOrders = 0;
-    let pendingOrders = 0;
-    let paidOrders = 0;
-    let totalDeliveryCollected = 0;
-    let totalItemsSold = 0;
-
+    let totalRevenue = 0,
+      totalCost = 0,
+      totalProfit = 0,
+      totalLoss = 0,
+      totalWaste = 0;
+    let deliveredOrders = 0,
+      cancelledOrders = 0,
+      pendingOrders = 0,
+      paidOrders = 0;
+    let totalDeliveryCollected = 0,
+      totalItemsSold = 0;
     const perProduct = new Map();
 
     for (const order of orders) {
@@ -2279,9 +2096,7 @@ app.get(
         const quantity = Number(item.quantity || 0);
         const price = Number(item.price || 0);
         const cost = costMap.get(String(item.product)) || 0;
-
         totalItemsSold += quantity;
-
         const itemRevenue = price * quantity;
         const itemCost = cost * quantity;
 
@@ -2319,15 +2134,12 @@ app.get(
     }
 
     for (const bucket of perProduct.values()) {
-      if (bucket.profit < 0) {
-        totalLoss += Math.abs(bucket.profit);
-      }
+      if (bucket.profit < 0) totalLoss += Math.abs(bucket.profit);
     }
 
     const perProductList = Array.from(perProduct.values()).sort(
       (a, b) => b.profit - a.profit,
     );
-
     res.json({
       period: {
         startDate: req.query.startDate || null,
@@ -2360,10 +2172,8 @@ app.get(
   admin,
   wrap(async (req, res) => {
     const filter = buildReportFilter(req.query);
-
     const orders = await Order.find(filter).sort({ createdAt: -1 }).lean();
     const products = await Product.find().lean();
-
     const costMap = new Map();
     for (const p of products) {
       costMap.set(String(p._id), Number(p.cost || 0));
@@ -2391,14 +2201,11 @@ app.get(
       "Order Subtotal",
       "Order Total",
     ];
-
     const csvSafe = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-
     const rows = [header.map(csvSafe).join(",")];
 
     for (const order of orders) {
       const isCancelled = order.status === "cancelled";
-
       for (const item of order.items || []) {
         const qty = Number(item.quantity || 0);
         const price = Number(item.price || 0);
@@ -2437,7 +2244,6 @@ app.get(
     }
 
     const csv = rows.join("\n");
-
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader(
       "Content-Disposition",
@@ -2450,7 +2256,6 @@ app.get(
 // --------------------
 // Unknown API routes
 // --------------------
-
 app.use((req, res) => {
   res.status(404).json({
     message: "API route not found.",
@@ -2462,17 +2267,13 @@ app.use((req, res) => {
 // --------------------
 // Central error handler
 // --------------------
-
 app.use((error, _req, res, _next) => {
   console.error("[global error handler]", error);
-
   if (res.headersSent) return;
-
   const status =
     Number.isInteger(error.status) && error.status >= 400 && error.status < 600
       ? error.status
       : 500;
-
   res.status(status).json({
     message: status === 500 ? "Internal server error." : error.message,
     error: status === 500 ? error.message : undefined,
@@ -2482,5 +2283,4 @@ app.use((error, _req, res, _next) => {
 // --------------------
 // Vercel Serverless export
 // --------------------
-
 export default app;
