@@ -181,11 +181,6 @@ const homepageSectionSchema = new mongoose.Schema(
     title: { type: String, default: "" },
     subtitle: { type: String, default: "" },
     eyebrow: { type: String, default: "" },
-    layout: {
-      type: String,
-      enum: ["standard", "top-selling"],
-      default: "standard",
-    },
     // "manual" = admin-selected products, "auto" = filter-based
     mode: {
       type: String,
@@ -197,6 +192,10 @@ const homepageSectionSchema = new mongoose.Schema(
     limit: { type: Number, default: 8, min: 1, max: 40 },
     // Manual mode-এর জন্য ordered product IDs
     productIds: [{ type: mongoose.Schema.Types.ObjectId, ref: "Product" }],
+    layout: { type: String, enum: ["grid", "horizontal"], default: "grid" },
+    bannerImageUrl: { type: String, default: "" },
+    bannerLink: { type: String, default: "/products" },
+    bannerAlt: { type: String, default: "" },
     active: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
   },

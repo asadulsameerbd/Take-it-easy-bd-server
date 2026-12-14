@@ -822,91 +822,97 @@ app.get(
       .sort({ sortOrder: 1 })
       .lean();
 
-    const out = [];
+    const out = await Promise.all(
+      sections.map(async (s) => {
+        let products = [];
 
-    for (const s of sections) {
-      let products = [];
-
-      if (
-        s.mode === "manual" &&
-        Array.isArray(s.productIds) &&
-        s.productIds.length
-      ) {
-        const found = await Product.find({
-          _id: { $in: s.productIds },
-          active: true,
-        }).lean();
-
-        const map = new Map(found.map((p) => [String(p._id), p]));
-        products = s.productIds
-          .map((id) => map.get(String(id)))
-          .filter(Boolean)
-          .map(serializeProduct);
-      } else if (s.mode === "newest") {
-        products = (
-          await Product.find({ active: true })
-            .sort({ createdAt: -1 })
-            .limit(Number(s.limit || 8))
-            .lean()
-        ).map(serializeProduct);
-      } else if (s.mode === "bestseller") {
-        const top = await Order.aggregate([
-          { $match: { status: { $ne: "cancelled" } } },
-          { $unwind: "$items" },
-          {
-            $group: { _id: "$items.product", qty: { $sum: "$items.quantity" } },
-          },
-          { $sort: { qty: -1 } },
-          { $limit: Number(s.limit || 8) },
-        ]);
-
-        const ids = top.map((t) => t._id).filter(Boolean);
-        const found = await Product.find({
-          _id: { $in: ids },
-          active: true,
-        }).lean();
-        const map = new Map(found.map((p) => [String(p._id), p]));
-        products = ids
-          .map((id) => map.get(String(id)))
-          .filter(Boolean)
-          .map(serializeProduct);
-      } else if (s.mode === "discounted") {
-        products = (
-          await Product.find({
+        if (
+          s.mode === "manual" &&
+          Array.isArray(s.productIds) &&
+          s.productIds.length
+        ) {
+          const found = await Product.find({
+            _id: { $in: s.productIds },
             active: true,
-            $or: [
-              { discountPercent: { $gt: 0 } },
-              { $expr: { $gt: ["$compareAtPrice", "$price"] } },
-            ],
-          })
-            .sort({ createdAt: -1 })
-            .limit(Number(s.limit || 8))
-            .lean()
-        ).map(serializeProduct);
-      } else {
-        // auto
-        const filter = { active: true };
-        if (s.category) filter.category = s.category;
-        products = (
-          await Product.find(filter)
-            .sort({ createdAt: -1 })
-            .limit(Number(s.limit || 8))
-            .lean()
-        ).map(serializeProduct);
-      }
+          }).lean();
 
-      out.push({
-        _id: s._id,
-        key: s.key,
-        title: s.title,
-        subtitle: s.subtitle,
-        eyebrow: s.eyebrow,
-        layout: s.layout || "standard",
-        mode: s.mode,
-        limit: s.limit,
-        products,
-      });
-    }
+          const map = new Map(found.map((p) => [String(p._id), p]));
+          products = s.productIds
+            .map((id) => map.get(String(id)))
+            .filter(Boolean)
+            .map(serializeProduct);
+        } else if (s.mode === "newest") {
+          products = (
+            await Product.find({ active: true })
+              .sort({ createdAt: -1 })
+              .limit(Number(s.limit || 8))
+              .lean()
+          ).map(serializeProduct);
+        } else if (s.mode === "bestseller") {
+          const top = await Order.aggregate([
+            { $match: { status: { $ne: "cancelled" } } },
+            { $unwind: "$items" },
+            {
+              $group: {
+                _id: "$items.product",
+                qty: { $sum: "$items.quantity" },
+              },
+            },
+            { $sort: { qty: -1 } },
+            { $limit: Number(s.limit || 8) },
+          ]);
+
+          const ids = top.map((t) => t._id).filter(Boolean);
+          const found = await Product.find({
+            _id: { $in: ids },
+            active: true,
+          }).lean();
+          const map = new Map(found.map((p) => [String(p._id), p]));
+          products = ids
+            .map((id) => map.get(String(id)))
+            .filter(Boolean)
+            .map(serializeProduct);
+        } else if (s.mode === "discounted") {
+          products = (
+            await Product.find({
+              active: true,
+              $or: [
+                { discountPercent: { $gt: 0 } },
+                { $expr: { $gt: ["$compareAtPrice", "$price"] } },
+              ],
+            })
+              .sort({ createdAt: -1 })
+              .limit(Number(s.limit || 8))
+              .lean()
+          ).map(serializeProduct);
+        } else {
+          // auto
+          const filter = { active: true };
+          if (s.category) filter.category = s.category;
+          products = (
+            await Product.find(filter)
+              .sort({ createdAt: -1 })
+              .limit(Number(s.limit || 8))
+              .lean()
+          ).map(serializeProduct);
+        }
+
+        return {
+          _id: s._id,
+          key: s.key,
+          title: s.title,
+          subtitle: s.subtitle,
+          eyebrow: s.eyebrow,
+          mode: s.mode,
+          limit: s.limit,
+          layout: s.layout || "grid",
+          bannerImageUrl: s.bannerImageUrl || "",
+          bannerLink: s.bannerLink || "/products",
+          bannerAlt: s.bannerAlt || "",
+          products,
+        };
+      }),
+    );
 
     res.json(out);
   }),
@@ -948,7 +954,6 @@ app.post(
       title: body.title || "",
       subtitle: body.subtitle || "",
       eyebrow: body.eyebrow || "",
-      layout: body.layout === "top-selling" ? "top-selling" : "standard",
       mode: ["manual", "auto", "newest", "bestseller", "discounted"].includes(
         body.mode,
       )
@@ -957,6 +962,10 @@ app.post(
       category: body.category || "",
       limit: Math.max(1, Math.min(40, Number(body.limit || 8))),
       productIds: Array.isArray(body.productIds) ? body.productIds : [],
+      layout: body.layout === "horizontal" ? "horizontal" : "grid",
+      bannerImageUrl: String(body.bannerImageUrl || ""),
+      bannerLink: String(body.bannerLink || "/products"),
+      bannerAlt: String(body.bannerAlt || ""),
       active: body.active !== false,
       sortOrder: Number(body.sortOrder || 0),
     });
@@ -979,9 +988,6 @@ app.patch(
     if (body.title !== undefined) update.title = String(body.title);
     if (body.subtitle !== undefined) update.subtitle = String(body.subtitle);
     if (body.eyebrow !== undefined) update.eyebrow = String(body.eyebrow);
-    if (body.layout !== undefined)
-      update.layout =
-        body.layout === "top-selling" ? "top-selling" : "standard";
     if (body.mode !== undefined) {
       update.mode = [
         "manual",
@@ -998,6 +1004,14 @@ app.patch(
       update.limit = Math.max(1, Math.min(40, Number(body.limit || 8)));
     if (body.productIds !== undefined)
       update.productIds = Array.isArray(body.productIds) ? body.productIds : [];
+    if (body.layout !== undefined)
+      update.layout = body.layout === "horizontal" ? "horizontal" : "grid";
+    if (body.bannerImageUrl !== undefined)
+      update.bannerImageUrl = String(body.bannerImageUrl || "");
+    if (body.bannerLink !== undefined)
+      update.bannerLink = String(body.bannerLink || "/products");
+    if (body.bannerAlt !== undefined)
+      update.bannerAlt = String(body.bannerAlt || "");
     if (body.active !== undefined) update.active = Boolean(body.active);
     if (body.sortOrder !== undefined)
       update.sortOrder = Number(body.sortOrder || 0);
