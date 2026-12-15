@@ -54,10 +54,33 @@ app.use(
 app.use(express.json({ limit: "8mb" }));
 app.use(express.urlencoded({ extended: true, limit: "8mb" }));
 
+// Cache only public storefront GET endpoints. Never let browsers/CDNs cache
+// admin, customer, order, payment, or other private API responses.
 app.use((req, res, next) => {
-  if (req.method === "GET") {
-    res.set("Cache-Control", "public, max-age=60, s-maxage=120");
+  if (req.method !== "GET") {
+    res.set("Cache-Control", "no-store");
+    return next();
   }
+
+  const routePath = req.path.replace(/^\/api(?=\/)/, "");
+  const isPublicStorefrontRoute =
+    routePath === "/products" ||
+    routePath.startsWith("/products/") ||
+    routePath === "/banners" ||
+    routePath === "/homepage/sections" ||
+    routePath === "/settings/delivery" ||
+    routePath.startsWith("/pages/");
+
+  if (isPublicStorefrontRoute && !req.headers.authorization) {
+    res.set(
+      "Cache-Control",
+      "public, max-age=15, s-maxage=30, stale-while-revalidate=60",
+    );
+    res.set("Vary", "Origin");
+  } else {
+    res.set("Cache-Control", "private, no-store, max-age=0");
+  }
+
   next();
 });
 
@@ -67,7 +90,6 @@ app.use((req, res, next) => {
 
 let connectionPromise = null;
 let seedPromise = null;
-let indexFixPromise = null;
 
 async function connectDatabase() {
   if (mongoose.connection.readyState === 1) return;
@@ -84,8 +106,11 @@ async function connectDatabase() {
   if (!connectionPromise) {
     connectionPromise = mongoose
       .connect(process.env.MONGODB_URI, {
-        maxPoolSize: 10,
-        minPoolSize: 2,
+        // Serverless functions are frequently idle; avoid holding several
+        // MongoDB sockets open when a Vercel instance is not receiving traffic.
+        maxPoolSize: 5,
+        minPoolSize: 0,
+        maxIdleTimeMS: 10000,
         serverSelectionTimeoutMS: 5000,
         socketTimeoutMS: 45000,
       })
@@ -101,66 +126,18 @@ async function connectDatabase() {
   await connectionPromise;
 }
 
-/**
- * ✅ FIXED: পুরনো unique slug index automatically drop করে
- * এতে database manually repair না করলেও duplicate slug insert কাজ করবে
- */
-async function fixProductIndexes() {
-  if (indexFixPromise) {
-    await indexFixPromise;
-    return;
-  }
-
-  indexFixPromise = (async () => {
-    try {
-      const collection = mongoose.connection.collection("products");
-      const indexes = await collection.indexes();
-
-      for (const idx of indexes) {
-        const isSlugIndex =
-          idx.key && idx.key.slug === 1 && Object.keys(idx.key).length === 1;
-
-        if (isSlugIndex && idx.unique) {
-          console.log(
-            `[index-fix] Dropping old unique slug index: ${idx.name}`,
-          );
-          await collection.dropIndex(idx.name);
-          console.log(`[index-fix] Dropped: ${idx.name}`);
-        }
-      }
-
-      // Non-unique index নিশ্চিত করুন
-      try {
-        await collection.createIndex({ slug: 1 }, { unique: false });
-        console.log("[index-fix] Non-unique slug index ensured.");
-      } catch (err) {
-        // Index already exists with different options — ignore
-        if (!/already exists/i.test(err.message)) {
-          console.warn("[index-fix] createIndex warning:", err.message);
-        }
-      }
-    } catch (err) {
-      console.error("[index-fix] error:", err.message);
-    }
-  })();
-
-  await indexFixPromise;
-}
-
+// Database connection is required before querying. Demo seed is deliberately
+// started once in the background so it does not delay the first storefront API
+// response. Production data is never rewritten by this startup path.
 async function initializeDatabase() {
   await connectDatabase();
-  await fixProductIndexes();
 
   if (!seedPromise) {
-    seedPromise = Promise.resolve()
-      .then(() => seedDemoData())
-      .catch((error) => {
-        seedPromise = null;
-        throw error;
-      });
+    seedPromise = seedDemoData().catch((error) => {
+      console.error("[database-seed] background seed failed:", error.message);
+      seedPromise = null; // allow a later warm request to retry
+    });
   }
-
-  await seedPromise;
 }
 
 app.use((req, res, next) => {
